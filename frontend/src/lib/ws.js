@@ -1,18 +1,34 @@
-// WebSocket helper for real-time admin → student notifications
+import { subscribeLocalWS } from "./localBackend";
+
+// WebSocket helper for real-time admin -> student notifications
 const listeners = new Set();
 let socket = null;
 let reconnectTimer = null;
 let pingTimer = null;
 let currentToken = null;
+let unsubLocal = null;
 
 function buildWsUrl(token) {
-  const httpUrl = process.env.REACT_APP_BACKEND_URL || "";
+  const httpUrl = (process.env.REACT_APP_BACKEND_URL || "").trim().replace(/\/+$/, "");
   const wsUrl = httpUrl.replace(/^http/, "ws");
   return `${wsUrl}/api/ws?token=${encodeURIComponent(token)}`;
 }
 
 export function connectWS(token) {
   currentToken = token;
+  const backendUrl = (process.env.REACT_APP_BACKEND_URL || "").trim();
+  if (!backendUrl || String(token).startsWith("local:")) {
+    if (unsubLocal) return;
+    unsubLocal = subscribeLocalWS((payload) => {
+      const uid = String(token).startsWith("local:") ? token.slice(6) : null;
+      if (payload.targetUserId && uid && payload.targetUserId !== uid) return;
+      listeners.forEach((fn) => {
+        try { fn(payload); } catch {}
+      });
+    });
+    return;
+  }
+
   if (socket && (socket.readyState === 0 || socket.readyState === 1)) return;
   try {
     socket = new WebSocket(buildWsUrl(token));
@@ -52,6 +68,7 @@ function scheduleReconnect() {
 
 export function disconnectWS() {
   currentToken = null;
+  if (unsubLocal) { unsubLocal(); unsubLocal = null; }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
   try { socket?.close(); } catch {}
